@@ -385,3 +385,17 @@ class Project:
     def preview(self,path,kind="roll",**options):
         from visuals import preview
         preview(self,path,kind,**options)
+
+    def stems(self,directory,rate=None,dry=False):
+        directory=Path(directory); directory.mkdir(exist_ok=True,parents=True); manifest={}
+        for i,name in enumerate(self.data["order"]):
+            file=f"track-{i+1:02}.wav"; self.wav(directory/file,rate=rate,tracks=[name],dry=dry); manifest[name]=file
+        (directory/"tracks.json").write_text(json.dumps(manifest,indent=2))
+        return manifest
+
+    def instrument_preview(self,name,path,p="C4",duration=1,rate=22050):
+        preview=Project(rate=rate,seed=self.data["seed"])
+        preview.data["assets"]=copy.deepcopy(self.data["assets"])
+        preview.instrument("Audition",**self.patch(name))
+        preview.track("Preview","Audition"); preview.pattern("Note",duration)
+        preview.note("Note",p,0,duration); preview.place("Preview","Note"); preview.wav(path)
