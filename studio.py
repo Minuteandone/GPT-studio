@@ -531,3 +531,15 @@ class Project:
     def freeze(self,track,rate=None):
         """Warm the content-addressed cache for the current full-length processed stem."""
         self.render(tracks=[track],rate=rate); return dict(self.last_render)
+
+    @command
+    def effect_preset(self,target,preset,id=None,**overrides):
+        params=dict(dsp.EFFECT_PRESETS[preset],**overrides)
+        return self.effect(target,id=id,**params)
+
+    @command
+    def change_instrument(self,track,section,instrument):
+        """Override instrument for clips starting inside a named section."""
+        self.patch(instrument); a,b=self.data["sections"][section]
+        for clip in self.data["tracks"][track]["clips"].values():
+            if clip["type"]=="pattern" and a<=clip["at"]<b: clip["instrument"]=instrument

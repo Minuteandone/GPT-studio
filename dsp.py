@@ -119,3 +119,12 @@ def effects(buf,sr,chain,beat=None,automation=None):
                     mid=(old[2*i]+old[2*i+1])/2; y=mid+(x-mid)*fx.get("width",1.3)
                 buf[k]=x+(y-x)*mix
     return buf
+
+EFFECT_PRESETS={
+    "pond echo":{"kind":"delay","seconds":.22,"feedback":.35,"mix":.6},
+    "small room":{"kind":"reverb","feedback":.55,"mix":.45},
+    "soft drive":{"kind":"saturation","drive":1.8,"mix":.5},
+    "level peaks":{"kind":"limiter","ceiling":.95},
+    "gentle compression":{"kind":"compressor","threshold":.32,"ratio":2.5,"mix":.8},
+    "wide chorus":{"kind":"chorus","feedback":.6,"mix":.75},
+}

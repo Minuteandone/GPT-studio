@@ -1,0 +1,12 @@
+name: Offline studio
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -S -m unittest -v
+      - run: python3 -S example.py demo
+      - run: python3 -S benchmark.py
