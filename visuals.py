@@ -59,7 +59,7 @@ def draw(p,kind,track,start,end,w,h,rate,parameter,legend=True):
             if k%12 in (1,3,6,8,10): c.rect(left-10,y,left-1,y+height,(83,96,110))
             if k%12==0 or height>=6: c.rect(left,y,right,y+1,GRID)
             if k%12==0 or (height>=6*font and last_label-y>=6*font):
-                c.label(4,y,note_name(k),scale=font)
+                c.label(4,min(y,bottom-5*font),note_name(k),scale=font)
                 last_label=y
         for e in visible:
             y=top+(high-e["pitch"])*height
