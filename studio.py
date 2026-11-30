@@ -202,7 +202,7 @@ class Project:
     @command
     def edit_clip(self,track,id,**changes):
         c=self.data["tracks"][track]["clips"][id]
-        allowed={"at","repeat","stretch","transpose","instrument"} if c["type"]=="pattern" else {"at","repeat","stretch","edits"}
+        allowed={"at","repeat","stretch","transpose","instrument","source"} if c["type"]=="pattern" else {"at","repeat","stretch","edits"}
         if set(changes)-allowed: raise ValueError("Unknown clip property")
         c.update(changes)
 
@@ -465,7 +465,11 @@ class Project:
         if seconds<=0 or left==right or any(c["type"]!="audio" for c in (a,b)): raise ValueError("Expected two distinct audio clips")
         src=self.data["assets"][a["source"]]; e=a["edits"]
         length=(e.get("end",src["frames"]/src["rate"])-e.get("start",0))*a["stretch"]
-        if seconds>length: raise ValueError("Crossfade exceeds left clip")
+        if a["repeat"]!=1 or b["repeat"]!=1 or a["edits"].get("loop",1)!=1 or b["edits"].get("loop",1)!=1:
+            raise ValueError("Crossfade uses single-pass clips")
+        second=self.data["assets"][b["source"]]; opts=b["edits"]
+        right_length=(opts.get("end",second["frames"]/second["rate"])-opts.get("start",0))*b["stretch"]
+        if seconds>min(length,right_length): raise ValueError("Crossfade exceeds clip length")
         a["edits"]["fade_out"]=seconds; b["edits"]["fade_in"]=seconds
         b["at"]=self.beat(self.time(a["at"])+length-seconds)
 

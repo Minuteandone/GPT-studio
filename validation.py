@@ -20,10 +20,38 @@ def chain(items):
             elif k not in ("id","kind","bypass"): raise ValueError("Unknown effect parameter "+k)
 
 def check(d):
+    num(d["seed"],-2**53,2**53,True)
+    if not isinstance(d["title"],str) or not isinstance(d["metadata"],dict):
+        raise ValueError("Expected a text title and metadata object")
+    for label,points in (("tempos",d["tempos"]),("meters",d["meters"])):
+        if not points or points[0][0]!=0 or [x[0] for x in points]!=sorted(set(x[0] for x in points)):
+            raise ValueError(f"{label} must begin at zero and increase")
+        for point in points:
+            num(point[0],0,40000)
+            if label=="meters":
+                num(point[1],1,255,True)
+                if point[2] not in (1,2,4,8,16,32): raise ValueError("Invalid meter denominator")
+    for span in [*d["sections"].values(),*([d["loop"]] if d["loop"] else [])]:
+        if not 0<=span[0]<span[1]<=40000: raise ValueError("Invalid timeline region")
+    for beat in d["markers"].values(): num(beat,0,40000)
     num(d["master"],0,8); chain(d["master_fx"])
     patches=PRESETS|d["instruments"]
     for p in d["instruments"].values():
         validate_patch(p)
+        bounds={"sweep":(-96,96),"cutoff":(1,96000),"velocity_filter":(-1,8),"lfo_rate":(0,200),
+                "vibrato":(0,24),"detune":(-2400,2400)}
+        for key,(lo,hi) in bounds.items():
+            if key in p: num(p[key],lo,hi)
+        for osc in p["oscillators"]:
+            for key,limits in {"gain":(-8,8),"ratio":(.001,128),"pulse":(.001,.999),"fm":(0,100),
+                    "fm_ratio":(.001,128),"ring":(0,128),"am":(0,1),"am_rate":(0,2000)}.items():
+                if key in osc: num(osc[key],*limits)
+            if osc["wave"]=="table":
+                for v in osc["table"]: num(v,-1,1)
+        for route in p.get("modulation",[]):
+            num(route["depth"],-48,48); num(route.get("rate",5),0,200)
+        env=p.get("envelope",[])
+        if env and [x for x,y in env]!=sorted(set(x for x,y in env)): raise ValueError("Envelope times must increase")
         num(p.get("resonance",0),0,1); num(p.get("spread",0),0,1)
         for z in p.get("zones",[]):
             a=d["assets"][z["asset"]]; num(z["root"],0,127)
@@ -32,6 +60,7 @@ def check(d):
                 if not 0<=l<r<=a["frames"]/a["rate"]: raise ValueError("Invalid sample loop")
     count=0
     for tr in d["tracks"].values():
+        if not isinstance(tr["group"],str) or not all(isinstance(tr[k],bool) for k in ("mute","solo","mono")): raise ValueError("Invalid track group or switch")
         num(tr["voices"],1,128,True); chain(tr["fx"])
         if tr["kind"] not in ("instrument","audio","drum"): raise ValueError("Invalid track type")
         for value in tr["sends"].values(): num(value,0,8)

@@ -177,3 +177,17 @@ class StudioTests(unittest.TestCase):
         self.assertTrue(any(q.render()))
         q.slice_sample("Slice","one",[0,.05,.1],order=[1,0])
         self.assertEqual(q.data["tracks"]["Slice"]["clips"]["slice-1"]["edits"]["start"],.05)
+
+    def test_failed_midi_and_patch_input(self):
+        p=self.score(); before=copy.deepcopy(p.data)
+        for bad in [lambda:p.meter(1,2.5,4),lambda:p.instrument("bad",detune=1e9),
+                    lambda:p.instrument("bad",oscillators=[dict(wave="table",table=[None])])]:
+            with self.assertRaises(ValueError): bad()
+            self.assertEqual(p.data,before)
+
+    def test_recipe_matches_python(self):
+        import sys
+        r=self.dir/"recipe.json"; out=self.dir/"project.gstudio"
+        r.write_text(json.dumps({"project":{"rate":8000},"commands":[{"op":"melody","track":"Keys","sequence":"A4:.5 -:.5 C5+E5:1","name":"Line"}]}))
+        subprocess.run([sys.executable,"-S",str(Path(__file__).with_name("cli.py")),"recipe",str(r),str(out)],check=True)
+        self.assertEqual(Project.load(out).render(),self.score().render())
