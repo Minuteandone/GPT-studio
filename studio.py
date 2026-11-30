@@ -17,6 +17,7 @@ from pathlib import Path
 import audio
 import dsp
 from instruments import PRESETS,preset,validate_patch
+from version import __version__
 from validation import EFFECT_PARAMETERS,check_parameters
 from music import pitch,seconds,beat_at,curve,chord,scale,arpeggio
 

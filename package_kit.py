@@ -23,7 +23,7 @@ def package(output, rendered=None):
             demo(rendered)
         rendered = Path(rendered)
         with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
-            for src in sorted([*ROOT.glob("*.py"), ROOT/"README.md", ROOT/"AGENTS.md"]):
+            for src in sorted([*ROOT.glob("*.py"), ROOT/"README.md", ROOT/"AGENTS.md", ROOT/"RELEASE.md"]):
                 archive.write(src, src.name)
             for name in EXAMPLES:
                 archive.write(rendered/name, "examples/"+name)

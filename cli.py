@@ -3,12 +3,14 @@ import argparse
 import inspect
 import json
 from pathlib import Path
-from studio import Project,COMMANDS
+from studio import Project,COMMANDS,__version__
 from midi_io import read
 from inspect_audio import compare
 
 def main():
-    cli=argparse.ArgumentParser(description=__doc__); subs=cli.add_subparsers(dest="action",required=True)
+    cli=argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--version",action="version",version="GPT Studio "+__version__)
+    subs=cli.add_subparsers(dest="action",required=True)
     subs.add_parser("commands")
     for name in ("recipe","wav","midi","import-midi","inspect","preview","timing","stems","compare"):
         cmd=subs.add_parser(name); cmd.add_argument("input"); cmd.add_argument("output")

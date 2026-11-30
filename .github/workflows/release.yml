@@ -1,0 +1,71 @@
+name: Publish Studio release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [version.py]
+
+concurrency:
+  group: studio-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.9', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Verify release kit in a clean directory
+        run: |
+          sha256sum -c downloads/SHA256SUMS
+          python -m zipfile -e downloads/GPT-studio-chat-kit.zip "$RUNNER_TEMP/kit"
+          for file in *.py AGENTS.md README.md RELEASE.md; do cmp "$file" "$RUNNER_TEMP/kit/$file"; done
+          cd "$RUNNER_TEMP/kit"
+          python -S cli.py --version
+          python -S -m unittest -v
+          python -S cli.py wav examples/lily-relay.gstudio verified.wav
+          cmp examples/lily-relay.wav verified.wav
+      - name: Test optional audio packages
+        if: matrix.python == '3.12'
+        run: |
+          python -m pip install numpy soundfile
+          cd "$RUNNER_TEMP/kit"
+          python -c "import numpy,soundfile"
+          python -m unittest -v
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish verified assets from the tested commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$(python -S -c 'from version import __version__; print(__version__)')"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            target=$(gh release view "$tag" --json targetCommitish -q .targetCommitish)
+            test "$target" = "$GITHUB_SHA"
+            if [ "$(gh release view "$tag" --json isDraft -q .isDraft)" = false ]; then
+              exit 0
+            fi
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "GPT Studio $tag" --notes-file RELEASE.md --draft
+          fi
+          cp downloads/GPT-studio-chat-kit.zip "$RUNNER_TEMP/GPT-studio-$tag-chat-kit.zip"
+          (cd "$RUNNER_TEMP" && sha256sum "GPT-studio-$tag-chat-kit.zip" > SHA256SUMS)
+          gh release upload "$tag" "$RUNNER_TEMP/GPT-studio-$tag-chat-kit.zip" "$RUNNER_TEMP/SHA256SUMS" --clobber
+          gh release edit "$tag" --draft=false --latest

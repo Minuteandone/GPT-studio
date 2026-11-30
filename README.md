@@ -1,8 +1,10 @@
-# GPT Studio 🎹
+# GPT Studio v1.0 🎹
 
 An offline, programmable stereo music and audio workstation for ordinary ChatGPT conversations. Compose in beats, keep named musical parts editable, and inspect both the score and the rendered sound.
 
 [Download the standalone chat kit](https://github.com/Minuteandone/GPT-studio/raw/refs/heads/main/downloads/GPT-studio-chat-kit.zip) · [First-session guide](AGENTS.md) · [GPT Creative](https://github.com/Minuteandone/GPT-creative)
+
+[Release notes](RELEASE.md) · [GitHub Releases](https://github.com/Minuteandone/GPT-studio/releases)
 
 ## Make a melody
 
@@ -85,7 +87,7 @@ python -S -m unittest -v
 python -S benchmark.py --rate 11025
 ```
 
-The benchmark measures fresh and cached renders of the actual six-track demo. Optional package checks run in a normal Python environment and skip when the package is unavailable. This build is ready for independent creative testing.
+The benchmark measures fresh and cached renders of the actual six-track demo. Optional package checks run in a normal Python environment and skip when the package is unavailable. The v1.0 chat kit includes the independent-review regressions and a session for creative testing.
 
 ## First independent review update
 
