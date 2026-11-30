@@ -66,7 +66,7 @@ def render(p,rate=None,tracks=None,start=0,end=None,tail=.5,dry=False,loop=False
                                   {b for b,v in pts if e["at"]<b<e["at"]+e["duration"]} |
                                   {b for b,v in d["tempos"] if e["at"]<b<e["at"]+e["duration"]})
                     note["pitch_curve"]=[[p.time(b)-p.time(e["at"]),curve(pts,b,0)] for b in breaks]
-                seed=int.from_bytes(hashlib.blake2s((name+e["id"]+str(d["seed"])).encode(),digest_size=4).digest(),"big")
+                seed=int.from_bytes(hashlib.blake2s((tr.get("seed_name",name)+e["id"]+str(d["seed"])).encode(),digest_size=4).digest(),"big")
                 patch=patches[e["instrument"]]
                 noisy=any(o["wave"]=="noise" for o in patch["oscillators"])
                 vk=(e["instrument"],note["pitch"],note["velocity"],round(length*sr),note.get("bend"),note.get("vibrato"),seed if noisy else 0,repr(note.get("pitch_curve")))

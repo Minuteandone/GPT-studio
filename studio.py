@@ -559,3 +559,94 @@ class Project:
         self.patch(instrument); a,b=self.data["sections"][section]
         for clip in self.data["tracks"][track]["clips"].values():
             if clip["type"]=="pattern" and a<=clip["at"]<b: clip["instrument"]=instrument
+
+    def _chain(self,owner):
+        if owner=="master":
+            return self.data["master_fx"]
+        return (self.data["tracks"]|self.data["buses"])[owner]["fx"]
+
+    @command
+    def remove(self,kind,name,owner=None,cascade=False):
+        """Remove a named component. Supply its track, pattern or mixer owner for local IDs."""
+        d=self.data
+        if kind=="note":
+            notes=d["patterns"][owner]["notes"]
+            for index,note in enumerate(notes):
+                if note["id"]==name:
+                    del notes[index]
+                    return
+            raise ValueError("Unknown note: "+name)
+        if kind in ("clip","automation"):
+            table="clips" if kind=="clip" else "automation"
+            del d["tracks"][owner][table][name]
+        elif kind=="effect":
+            chain=self._chain(owner)
+            for index,fx in enumerate(chain):
+                if fx["id"]==name:
+                    del chain[index]
+                    if owner in d["tracks"]:
+                        auto=d["tracks"][owner]["automation"]
+                        for key in (name+".mix",name+".cutoff"):
+                            auto.pop(key,None)
+                    return
+            raise ValueError("Unknown effect: "+name)
+        elif kind=="pattern":
+            uses=[(tr["clips"],key) for tr in d["tracks"].values() for key,c in tr["clips"].items()
+                  if c["type"]=="pattern" and c["source"]==name]
+            if uses and not cascade: raise ValueError("Pattern has placements. Set cascade=True to remove them.")
+            for clips,key in uses: del clips[key]
+            del d["patterns"][name]
+        elif kind=="track":
+            d["order"].remove(name)
+            del d["tracks"][name]
+        elif kind in ("section","marker"):
+            del d[kind+"s"][name]
+        else:
+            raise ValueError("Choose note, clip, track, pattern, effect, automation, section or marker")
+
+    @command
+    def rename(self,kind,name,new,owner=None):
+        """Rename a component and update placements, routes and automation references."""
+        d=self.data
+        if not isinstance(new,str) or not new.strip(): raise ValueError("Choose a nonempty name")
+        if kind=="effect":
+            chain=self._chain(owner)
+            if any(f["id"]==new for f in chain): raise ValueError("Effect ID in use")
+            fx=next((f for f in chain if f["id"]==name),None)
+            if fx is None: raise ValueError("Unknown effect")
+            fx["id"]=new
+            if owner in d["tracks"]:
+                auto=d["tracks"][owner]["automation"]
+                for suffix in (".mix",".cutoff"):
+                    if name+suffix in auto: auto[new+suffix]=auto.pop(name+suffix)
+            return
+        if kind=="clip": table=d["tracks"][owner]["clips"]
+        elif kind in ("track","bus","pattern","section","marker","instrument","asset"):
+            table=d["buses" if kind=="bus" else kind+"s"]
+        else: raise ValueError("Choose track, bus, pattern, clip, section, marker, instrument, asset or effect")
+        if name not in table or new in table: raise ValueError("Missing source or name already in use")
+        if kind in ("track","bus"): self._new_mixer_name(new)
+        if kind=="instrument" and new in PRESETS: raise ValueError("Choose a name outside the preset list")
+        if kind=="track":
+            d["order"][d["order"].index(name)]=new
+            table[name].setdefault("seed_name",name)
+        # Preserve insertion order for coincident notes and floating-point mix sums.
+        entries=[(new if k==name else k,v) for k,v in table.items()]
+        table.clear(); table.update(entries)
+        for tr in d["tracks"].values():
+            if kind=="bus":
+                if tr["bus"]==name: tr["bus"]=new
+                if name in tr["sends"]: tr["sends"][new]=tr["sends"].pop(name)
+            if kind=="instrument" and tr["instrument"]==name: tr["instrument"]=new
+            for clip in tr["clips"].values():
+                if (kind,clip["type"]) in (("pattern","pattern"),("asset","audio")) and clip["source"]==name:
+                    clip["source"]=new
+                if kind=="instrument" and clip.get("instrument")==name: clip["instrument"]=new
+        if kind=="instrument":
+            for pat in d["patterns"].values():
+                for note in pat["notes"]:
+                    if note.get("instrument")==name: note["instrument"]=new
+        if kind=="asset":
+            for inst in d["instruments"].values():
+                for zone in inst.get("zones",[]):
+                    if zone["asset"]==name: zone["asset"]=new
