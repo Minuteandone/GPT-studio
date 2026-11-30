@@ -84,7 +84,9 @@ def report(p,track=None,rate=8000):
                 metadata=p.data["metadata"],tracks={k:{x:v for x,v in tr.items() if x!="clips"} for k,tr in p.data["tracks"].items()},
                 estimated_keys=[k for n,k in keys[:3]] if hist else [],audio=measure(buf,rate),performance=p.last_render)
 
-def compare(a,b,rate=8000):
+def compare(a,b,rate=8000,merge_gap=.05,exact=True):
+    """Group nearby differences for reading. Exact intervals retain the 1e-7 threshold."""
+    if not math.isfinite(merge_gap) or merge_gap<0: raise ValueError("merge_gap must be nonnegative seconds")
     def notes(p): return {(n["track"],n["clip"],n["iteration"],n["id"]):n for n in p.events()}
     x,y=notes(a),notes(b)
     changes=[dict(before=x.get(k),after=y.get(k)) for k in sorted(x.keys()|y.keys()) if x.get(k)!=y.get(k)]
@@ -99,4 +101,13 @@ def compare(a,b,rate=8000):
         diff=any(abs((u[2*i+c] if 2*i+c<len(u) else 0)-(v[2*i+c] if 2*i+c<len(v) else 0))>1e-7 for c in (0,1))
         if diff and start is None: start=i
         if not diff and start is not None: regions.append([start/rate,i/rate]); start=None
-    return dict(note_changes=changes,changed_stems=tracks,changed_seconds=regions,before=measure(u,rate),after=measure(v,rate))
+    groups=[]
+    for begin,stop in regions:
+        if groups and begin-groups[-1][1]<=merge_gap:
+            groups[-1][1]=stop
+        else:
+            groups.append([begin,stop])
+    result=dict(note_changes=changes,changed_stems=tracks,grouped_seconds=groups,
+                merge_gap_seconds=merge_gap,exact_interval_count=len(regions),before=measure(u,rate),after=measure(v,rate))
+    if exact: result["changed_seconds"]=regions
+    return result

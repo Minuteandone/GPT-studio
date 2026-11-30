@@ -12,12 +12,17 @@ def main():
     subs.add_parser("commands")
     for name in ("recipe","wav","midi","import-midi","inspect","preview","timing","stems","compare"):
         cmd=subs.add_parser(name); cmd.add_argument("input"); cmd.add_argument("output")
-        if name=="compare": cmd.add_argument("--other",required=True)
+        if name=="compare":
+            cmd.add_argument("--other",required=True)
+            cmd.add_argument("--merge-gap",type=float,default=.05)
+            cmd.add_argument("--summary-only",action="store_true")
         if name in ("inspect","wav","preview","stems"): cmd.add_argument("--rate",type=int,default=None)
         if name in ("wav","preview","inspect"): cmd.add_argument("--track")
         if name in ("wav","preview"):
             cmd.add_argument("--start",type=float,default=0); cmd.add_argument("--end",type=float)
-        if name=="preview": cmd.add_argument("--kind",default="roll")
+        if name=="preview":
+            cmd.add_argument("--kind",default="roll")
+            cmd.add_argument("--no-legend",action="store_true")
         if name in ("wav","stems"): cmd.add_argument("--dry",action="store_true")
     a=cli.parse_args()
     if a.action=="commands":
@@ -29,9 +34,9 @@ def main():
     p=Project.load(a.input)
     if a.action=="wav": p.wav(a.output,rate=a.rate,tracks=a.track,start=a.start,end=a.end,dry=a.dry)
     elif a.action=="midi": p.midi(a.output)
-    elif a.action=="preview": p.preview(a.output,a.kind,rate=a.rate or 8000,track=a.track,start=a.start,end=a.end)
+    elif a.action=="preview": p.preview(a.output,a.kind,rate=a.rate or 8000,track=a.track,start=a.start,end=a.end,legend=not a.no_legend)
     elif a.action=="stems": p.stems(a.output,rate=a.rate,dry=a.dry)
     else:
-        report=p.inspect(track=a.track,rate=a.rate or 8000) if a.action=="inspect" else p.timing() if a.action=="timing" else compare(p,Project.load(a.other))
+        report=p.inspect(track=a.track,rate=a.rate or 8000) if a.action=="inspect" else p.timing() if a.action=="timing" else compare(p,Project.load(a.other),merge_gap=a.merge_gap,exact=not a.summary_only)
         Path(a.output).write_text(json.dumps(report,indent=2))
 if __name__=="__main__": main()

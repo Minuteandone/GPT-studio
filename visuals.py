@@ -31,9 +31,11 @@ class Chart:
         raw=b"".join(b"\0"+self.p[i:i+3*self.w] for i in range(0,len(self.p),3*self.w))
         Path(path).write_bytes(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",self.w,self.h,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b""))
 
-def draw(p,kind,track,start,end,w,h,rate,parameter):
+def draw(p,kind,track,start,end,w,h,rate,parameter,legend=True):
     if kind not in KINDS: raise ValueError("Choose "+", ".join(KINDS))
     c=Chart(w,h); left,top,right,bottom=56,36,w-12,h-27
+    font=2 if w>=360 and h>=150 else 1
+    if font==2: left=min(124,max(76,w//5))
     W,H=right-left,bottom-top
     c.label(10,9,kind+" / "+(track or p.data["title"]),scale=2)
     names=[track] if track else p.data["order"]; notes=p.events(track)
@@ -42,18 +44,23 @@ def draw(p,kind,track,start,end,w,h,rate,parameter):
     def x(b): return left+(b-start)/(end-start)*W
     def axis(a,b,unit):
         for i in range(5):
-            at=left+W*i/4; c.rect(at,top,at+1,bottom,GRID); c.label(min(at,right-17),bottom+4,f"{a+(b-a)*i/4:.1f}")
-        c.label(4,bottom+4,unit)
+            at=left+W*i/4; c.rect(at,top,at+1,bottom,GRID); value=f"{a+(b-a)*i/4:.1f}"; c.label(min(at,w-4*font*len(value)),bottom+4,value,scale=font)
+        c.label(4,bottom+4,unit,scale=font)
     def row(j,total,label):
-        y=top+H*j/total; c.label(2,y+2,label[:12]); c.rect(left,y,right,y+1,GRID)
+        y=top+H*j/total; size=font if H/total>=12 else 1; c.label(2,y+2,label[:(left-4)//(4*size)],scale=size); c.rect(left,y,right,y+1,GRID)
         return y
     if kind=="roll":
         axis(start,end,"BEAT"); visible=[e for e in notes if e["at"]<end and e["at"]+e["duration"]>start]
         low=min([round(e["pitch"]) for e in visible] or [60])-1; high=max([round(e["pitch"]) for e in visible] or [72])+1
         height=H/(high-low+1)
+        last_label=bottom+20
         for k in range(low,high+1):
             y=top+(high-k)*height
-            if k%12==0 or k in (low,high): c.label(12,y,note_name(k)); c.rect(left,y,right,y+1,GRID)
+            if k%12 in (1,3,6,8,10): c.rect(left-10,y,left-1,y+height,(83,96,110))
+            if k%12==0 or height>=6: c.rect(left,y,right,y+1,GRID)
+            if k%12==0 or (height>=6*font and last_label-y>=6*font):
+                c.label(4,y,note_name(k),scale=font)
+                last_label=y
         for e in visible:
             y=top+(high-e["pitch"])*height
             c.rect(max(left,x(e["at"])),y,min(right,x(e["at"]+e["duration"])),y+max(2,height*.8),COLORS[names.index(e["track"])%5])
@@ -66,13 +73,26 @@ def draw(p,kind,track,start,end,w,h,rate,parameter):
                 for e in notes:
                     if e["instrument"]==name and start<=e["at"]<end: c.rect(x(e["at"]),y+1,min(right,x(e["at"]+.16)),y+height,COLORS[j%5])
             else:
-                for clip in p.data["tracks"][name]["clips"].values():
+                for clip_id,clip in p.data["tracks"][name]["clips"].items():
                     a=clip["at"]
-                    if clip["type"]=="pattern": b=a+p.data["patterns"][clip["source"]]["length"]*clip["repeat"]*clip["stretch"]
+                    if clip["type"]=="pattern":
+                        length=p.data["patterns"][clip["source"]]["length"]*clip["stretch"]
+                        def edge(i): return a+i*length
                     else:
                         asset=p.data["assets"][clip["source"]]; ed=clip["edits"]
-                        b=p.beat(p.time(a)+(ed.get("end",asset["frames"]/asset["rate"])-ed.get("start",0))*clip["repeat"]*clip["stretch"]*ed.get("loop",1))
-                    c.rect(max(left,x(a)),y+2,min(right,x(b)-1),y+height,COLORS[j%5])
+                        length=(ed.get("end",asset["frames"]/asset["rate"])-ed.get("start",0))*clip["stretch"]*ed.get("loop",1)
+                        def edge(i): return p.beat(p.time(a)+length*i)
+                    for i in range(clip["repeat"]):
+                        l=max(left,x(edge(i))); r=min(right,x(edge(i+1))-1)
+                        shade=COLORS[j%5]
+                        if i%2: shade=tuple(int(v*.82) for v in shade)
+                        c.rect(l,y+2,r,y+height,shade)
+                        size=font if height>=15 else 1
+                        capacity=max(0,int((r-l-5)/(4*size)))
+                        label=clip["source"] if clip_id.startswith("c") and clip_id[1:].isdigit() else clip_id
+                        if clip["repeat"]>1: label=f"{i+1} "+label
+                        if height>=8 and capacity:
+                            c.label(l+3,y+3,label[:capacity],color=BG,scale=size)
     elif kind in ("waveform","spectrum","spectrogram"):
         buf=p.render(rate=rate,tracks=names,start=start,end=end); frames=len(buf)//2
         if kind=="spectrum":
@@ -90,6 +110,12 @@ def draw(p,kind,track,start,end,w,h,rate,parameter):
                 if vals: c.rect(left+i,top+H*(1-min(1,max(vals)))/2,left+i+1,top+H*(1-max(-1,min(vals)))/2+1,COLORS[0])
         else:
             axis(p.time(start),p.time(end),"SEC"); c.label(2,top,f"{rate//2} HZ"); c.label(2,bottom-5,"0 HZ")
+            if legend:
+                sw=min(90,W//3)
+                for k in range(sw):
+                    level=k/max(1,sw-1)
+                    c.rect(left+k,22,left+k+1,28,(int(18+232*level),int(31+144*level),int(49+54*level)))
+                c.label(left+sw+4,22,"-65 TO 0 DB")
             cols=min(120,W)
             for i in range(cols):
                 vals=spectrum(buf,rate,i*frames//cols,256)
@@ -119,13 +145,13 @@ def draw(p,kind,track,start,end,w,h,rate,parameter):
             y=bottom-H*(val-lo)/(hi-lo); c.rect(left+i,min(y,last),left+i+1,max(y,last)+2,COLORS[1]); last=y
     return c
 
-def preview(p,path,kind="roll",track=None,start=0,end=None,width=640,height=220,rate=8000,parameter="volume"):
+def preview(p,path,kind="roll",track=None,start=0,end=None,width=640,height=220,rate=8000,parameter="volume",legend=True):
     if kind=="contact":
         views=["arrangement","roll","drums","waveform","spectrogram","mixer"]
         out=Chart(width*2,height*3)
         for idx,v in enumerate(views):
-            tile=draw(p,v,track,start,end,width,height,rate,parameter)
+            tile=draw(p,v,track,start,end,width,height,rate,parameter,legend)
             for y in range(height):
                 dest=3*((idx//2*height+y)*out.w+idx%2*width); out.p[dest:dest+3*width]=tile.p[y*width*3:(y+1)*width*3]
-    else: out=draw(p,kind,track,start,end,width,height,rate,parameter)
+    else: out=draw(p,kind,track,start,end,width,height,rate,parameter,legend)
     out.png(path)

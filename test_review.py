@@ -58,3 +58,24 @@ class TesterFeedback(unittest.TestCase):
         old=p.render(); p.rename("bus","Space","Room"); p.rename("instrument","Wing","Bellwing")
         p.rename("pattern","Call","Moon call"); p.rename("effect",fx,"Filter","Lead"); p.rename("track","Noise","Ticks")
         self.assertEqual(old,p.render()); self.assertIn("Filter.cutoff",p.data["tracks"]["Lead"]["automation"])
+
+    def test_summary_and_preview_labels(self):
+        from unittest.mock import patch
+        from inspect_audio import compare
+        from visuals import Chart,draw
+        p=self.p
+        p.place("Lead","Call",at=2,repeat=2,name="Moon")
+        q=Project(rate=8000)
+        q.data=copy.deepcopy(p.data)
+        q.edit_note("Call",self.id,pitch=72)
+        diff=compare(p,q,merge_gap=.1,exact=False)
+        self.assertNotIn("changed_seconds",diff)
+        self.assertGreaterEqual(diff["exact_interval_count"],len(diff["grouped_seconds"]))
+        self.assertTrue(diff["grouped_seconds"])
+        with patch.object(Chart,"label",autospec=True) as labels:
+            draw(p,"arrangement",None,0,None,640,220,8000,"volume")
+            self.assertTrue({"Call","1 Moon","2 Moon"} <= {c.args[3] for c in labels.call_args_list})
+            for legend in (True,False):
+                labels.reset_mock()
+                draw(p,"spectrogram",None,0,1,420,160,8000,"volume",legend)
+                self.assertEqual("-65 TO 0 DB" in [c.args[3] for c in labels.call_args_list],legend)
