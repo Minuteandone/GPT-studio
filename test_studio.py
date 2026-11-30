@@ -152,3 +152,28 @@ class StudioTests(unittest.TestCase):
         p.mix("Keys",instrument="Mod",group="band"); p.group_mix("band",volume=.6)
         fx=p.effect("Keys","tremolo"); changed=p.render(); p.edit_effect("Keys",fx,bypass=True)
         self.assertNotEqual(changed,p.render())
+
+    def test_metered_pattern_variation_and_arranging(self):
+        p=Project(); p.track("Keys"); p.progression("Keys",[["D3","minor"],["G3","7"]],beats=2,name="Chords")
+        p.variation("Chords","Octave",transpose=12,humanize=.02,seed=5)
+        self.assertEqual(p.data["patterns"]["Octave"]["notes"][1]["pitch"],65)
+        p.section("Verse",0,4); p.marker("hop",1); p.arrange_section("Verse",8,duplicate=True)
+        self.assertEqual(len(p.events()),14); self.assertIn(9,p.data["markers"].values())
+
+    def test_midi_running_status_vel_zero_and_channels(self):
+        import struct
+        from midi_io import vlq
+        body=bytes([0,144,60,100])+vlq(240)+bytes([64,80])+vlq(240)+bytes([60,0,0,64,0,0,255,47,0])
+        f=self.dir/"r.mid"; f.write_bytes(b"MThd"+struct.pack(">IHHH",6,0,1,480)+b"MTrk"+struct.pack(">I",len(body))+body)
+        p=read(f); e=p.events(); self.assertEqual([(n["at"],n["duration"]) for n in e],[(0,1),(.5,.5)])
+        f.write_bytes(f.read_bytes()[:-3])
+        with self.assertRaises(ValueError): read(f)
+
+    def test_sample_asset_bundle_and_slices(self):
+        p=Project(rate=8000); path=self.dir/"sample.wav"; audio.wav(path,8000,array("f",[.3,-.3]*800))
+        p.import_audio("one",path); p.instrument("Keys",zones=[dict(asset="one",root=64)])
+        f=self.dir/"inst.json"; p.export_asset("instrument","Keys",f)
+        q=Project(rate=8000); q.import_asset("Portable",f); q.track("P","Portable"); q.melody("P","E4")
+        self.assertTrue(any(q.render()))
+        q.slice_sample("Slice","one",[0,.05,.1],order=[1,0])
+        self.assertEqual(q.data["tracks"]["Slice"]["clips"]["slice-1"]["edits"]["start"],.05)

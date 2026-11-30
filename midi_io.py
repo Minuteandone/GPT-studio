@@ -35,12 +35,22 @@ def write(p,path):
         events=[(0,-3,meta(3,name.encode())),(0,-2,bytes([192+channel,GM.get(tr["instrument"],0)])),
                 (0,-2,bytes([176+channel,7,round(min(1,tr["volume"])*127)])),
                 (0,-2,bytes([176+channel,10,round((tr["pan"]+1)*63.5)]))]
+        programs=set()
         for e in notes:
             key=DRUM.get(e["instrument"],round(e["pitch"])) if percussion else round(e["pitch"])
             if not 0<=key<=127: raise ValueError("MIDI pitch outside 0..127")
             a=round(PPQ*e["at"]); b=max(a+1,round(PPQ*(e["at"]+e["duration"])))
+            program=GM.get(e["instrument"],GM.get(tr["instrument"],0))
+            if not percussion and (a,program) not in programs:
+                events.append((a,1,bytes([192+channel,program])))
+                programs.add((a,program))
+            if e["velocity"]==0: continue
             events.extend([(a,2,bytes([144+channel,key,max(1,round(e["velocity"]*127))])),
                            (b,0,bytes([128+channel,key,0]))])
+        for param,cc in (("volume",7),("pan",10)):
+            for beat,value in tr["automation"].get(param,[]):
+                value=min(1,value) if param=="volume" else (value+1)/2
+                events.append((round(beat*PPQ),1,bytes([176+channel,cc,round(127*value)])))
         chunks.append(track_chunk(events))
     Path(path).write_bytes(b"MThd"+struct.pack(">IHHH",6,1,len(chunks),PPQ)+b"".join(chunks))
 
@@ -84,6 +94,12 @@ def read(path):
                 hi,ch=status>>4,status&15
                 if hi not in range(8,15): raise ValueError("Unsupported MIDI status")
                 a=byte(); b=None if hi in (12,13) else byte()
+                if hi==11 and a in (7,10) and ch in channels:
+                    tr=p.data["tracks"][channels[ch][0]]
+                    key="volume" if a==7 else "pan"
+                    val=b/127 if a==7 else b/63.5-1
+                    pts=tr["automation"].setdefault(key,[])
+                    pts[:]=[x for x in pts if x[0]!=beat]+[[beat,val]]
                 if hi==12: programs[ch]=next((k for k,v in GM.items() if v==a),"piano")
                 if hi==9 and b:
                     if ch not in channels:

@@ -41,10 +41,19 @@ def measure(buf,sr):
         scores.append(sum(x*y for x,y in zip(a,b))/max(1e-15,math.sqrt(sum(x*x for x in a)*sum(y*y for y in b))))
     candidates=[i for i in range(1,len(scores)-1) if scores[i]>=scores[i-1] and scores[i]>scores[i+1] and scores[i]>.7]
     f0=ar/lags[next((i for i in candidates if scores[i]>=max(scores)*.95),candidates[0])] if candidates else None
+    windows_rms=[math.sqrt(sum(x*x for x in buf[i:i+max(2,sr//5)])/max(1,len(buf[i:i+max(2,sr//5)]))) for i in range(0,len(buf),max(2,sr//5))]
+    levels=sorted(db(v) for v in windows_rms if v>.0001)
+    dynamic=levels[int(.95*(len(levels)-1))]-levels[int(.05*(len(levels)-1))] if levels else 0
+    harmonics=[]
+    if f0 is not None:
+        bins=spectrum(buf,sr,offset,1024)
+        for h in range(1,7):
+            j=round(h*f0*1024/sr)
+            if j<len(bins): harmonics.append({"multiple":h,"estimated_hz":h*f0,"amplitude":max(v for f,v in bins[max(0,j-1):j+2])})
     return dict(measured=dict(duration_seconds=frames/sr,peak=peak,rms=rms,rms_dbfs=db(rms),peak_dbfs=db(peak),
-        crest_db=db(peak)-db(rms),clipped_frames=sum(max(abs(buf[i]),abs(buf[i+1]))>1 for i in range(0,len(buf),2)),
+        crest_db=db(peak)-db(rms),window_dynamic_range_db=dynamic,clipped_frames=sum(max(abs(buf[i]),abs(buf[i+1]))>1 for i in range(0,len(buf),2)),
         channel_rms=[math.sqrt(v) for v in sq],dc_offset=[sum(buf[c::2])/max(1,frames) for c in (0,1)],
-        silence_seconds=silence(buf,sr)),estimated=dict(fundamental_hz=f0,loudness_proxy_dbfs=db(rms),
+        silence_seconds=silence(buf,sr)),estimated=dict(fundamental_hz=f0,harmonics=harmonics,loudness_proxy_dbfs=db(rms),
         band_energy_fractions=[v/max(1e-15,sum(bands)) for v in bands],band_edges_hz=[120,500,2000,6000],
         strongest_fft_bins_hz=[f for f,v in peaks.most_common(6) if v>1e-10]))
 
@@ -57,7 +66,21 @@ def report(p,track=None,rate=8000):
     keys=sorted(((sum(hist[(root+i)%12] for i in SCALES[mode]),note_name(60+root)[:-1]+" "+mode)
                 for mode in ("major","minor") for root in range(12)),reverse=True)
     buf=p.render(tracks=[track] if track else None,rate=rate)
-    return dict(notes=notes,polyphony=poly,notes_per_beat=len(notes)/max(.001,p.end()),
+    simultaneous=[]; chord_shapes={"major":{0,4,7},"minor":{0,3,7},"dim":{0,3,6},"7":{0,4,7,10},"m7":{0,3,7,10}}
+    sounding={}; changes={}
+    for i,e in enumerate(notes):
+        changes.setdefault(e["at"],[]).append((i,e["pitch"]))
+        changes.setdefault(e["at"]+e["duration"],[]).append((i,None))
+    for b,items in sorted(changes.items()):
+        for i,v in items:
+            if v is None: sounding.pop(i,None)
+            else: sounding[i]=v
+        if len(sounding)>1:
+            pcs={round(v)%12 for v in sounding.values()}
+            labels=[note_name(60+root)[:-1]+" "+name for root in sorted(pcs) for name,shape in chord_shapes.items()
+                    if {(v-root)%12 for v in pcs}==shape]
+            simultaneous.append(dict(beat=b,pitches=sorted(sounding.values()),possible_chords=labels))
+    return dict(notes=notes,simultaneous=simultaneous,polyphony=poly,notes_per_beat=len(notes)/max(.001,p.end()),
                 metadata=p.data["metadata"],tracks={k:{x:v for x,v in tr.items() if x!="clips"} for k,tr in p.data["tracks"].items()},
                 estimated_keys=[k for n,k in keys[:3]] if hist else [],audio=measure(buf,rate),performance=p.last_render)
 

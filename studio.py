@@ -62,13 +62,13 @@ class Project:
             raise ValueError("Invalid project version, sample rate or tuning")
         if not d["tempos"] or d["tempos"][0][0]!=0 or any(not 10<=b<=600 or a<0 for a,b in d["tempos"]):
             raise ValueError("Tempo must be 10..600 BPM and begin at beat zero")
-        if len(d["tracks"])>64 or len(d["patterns"])>2048 or len(set(d["order"]))!=len(d["tracks"]) or set(d["order"])!=set(d["tracks"]):
+        if len(d["tracks"])>64 or len(d["buses"])>32 or len(d["patterns"])>2048 or len(set(d["order"]))!=len(d["tracks"]) or set(d["order"])!=set(d["tracks"]):
             raise ValueError("Invalid track order or project size")
         for p in d["instruments"].values(): validate_patch(p)
         total=0
         for p in d["patterns"].values():
             total+=len(p["notes"])
-            if p["length"]<=0: raise ValueError("Pattern length must be positive")
+            if not 0<p["length"]<=40000: raise ValueError("Pattern length must be positive")
             for n in p["notes"]:
                 if not (0<=n["pitch"]<=127 and 0<=n["velocity"]<=1 and n["at"]>=0 and n["duration"]>0): raise ValueError("Invalid note")
         if total>100000: raise ValueError("Too many notes")
@@ -217,12 +217,12 @@ class Project:
 
     @command
     def section(self,name,start,end):
-        if not 0<=start<end: raise ValueError("Invalid section")
+        if not 0<=start<end<=40000: raise ValueError("Invalid section")
         self.data["sections"][name]=[start,end]
 
     @command
     def marker(self,name,beat):
-        if beat<0: raise ValueError("Invalid marker")
+        if not 0<=beat<=40000: raise ValueError("Invalid marker")
         self.data["markers"][name]=beat
 
     @command
@@ -373,12 +373,21 @@ class Project:
         return p
 
     def export_asset(self,kind,name,path):
+        if kind not in ("instrument","pattern"): raise ValueError("Choose instrument or pattern")
         data=self.patch(name) if kind=="instrument" else self.data["patterns"][name]
-        Path(path).write_text(json.dumps(dict(kind=kind,data=data),indent=2))
+        instruments={n["instrument"]:self.patch(n["instrument"]) for n in data.get("notes",[]) if n.get("instrument")}
+        zones=[z for patch in [data,*instruments.values()] for z in patch.get("zones",[])]
+        assets={z["asset"]:self.data["assets"][z["asset"]] for z in zones}
+        Path(path).write_text(json.dumps(dict(kind=kind,data=data,instruments=instruments,assets=assets),indent=2))
 
     @command
     def import_asset(self,name,path):
         doc=json.loads(Path(path).read_text()); key={"instrument":"instruments","pattern":"patterns"}[doc["kind"]]
+        for table in ("assets","instruments"):
+            for ident,value in doc.get(table,{}).items():
+                if ident in self.data[table] and self.data[table][ident]!=value:
+                    raise ValueError("Conflicting dependency "+ident)
+                self.data[table][ident]=value
         self.data[key][name]=doc["data"]
 
     def render(self,**options):
@@ -508,3 +517,17 @@ class Project:
         import numpy
         frames=numpy.frombuffer(self.render(**options),dtype=numpy.float32).reshape(-1,2)
         soundfile.write(str(path),frames,options.get("rate") or self.data["rate"])
+
+    @command
+    def slice_sample(self,track,asset,boundaries,at=0,order=None,spacing=.5,name="slice"):
+        """Lay out slices from source-time boundaries (seconds) on a beat grid."""
+        if len(boundaries)<2 or boundaries!=sorted(set(boundaries)) or spacing<=0:
+            raise ValueError("Use increasing slice boundaries and positive beat spacing")
+        indices=list(range(len(boundaries)-1)) if order is None else order
+        for j,i in enumerate(indices):
+            if not isinstance(i,int) or not 0<=i<len(boundaries)-1: raise ValueError("Slice index out of range")
+            self.audio_clip(track,asset,at+j*spacing,name=f"{name}-{j+1}",start=boundaries[i],end=boundaries[i+1])
+
+    def freeze(self,track,rate=None):
+        """Warm the content-addressed cache for the current full-length processed stem."""
+        self.render(tracks=[track],rate=rate); return dict(self.last_render)
