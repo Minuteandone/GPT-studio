@@ -66,7 +66,7 @@ Use `python -S cli.py recipe recipe.json song.gstudio`. A recipe can instead spe
 
 A synth patch is plain JSON-compatible data. Oscillators mix additively; each accepts wave, gain and ratio. An oscillator can add fm/fm_ratio, ring, or am/am_rate. An instrument can include a modulation route such as `{"source":"lfo","target":"pan","rate":2,"depth":0.5}`. Sources are lfo, velocity and envelope. Targets are pitch (semitones), gain, pan and cutoff (relative modulation). Sample zones have asset, root, optional low/high and optional loop boundaries. Instrument and pattern asset exports carry referenced custom patches and source recordings. Presets are listed in instruments.PRESETS; effect recipes are in dsp.EFFECT_PRESETS.
 
-Automate track volume, pan or pitch, or NAME.mix / NAME.cutoff for an inserted effect. Points are beat/value pairs with linear interpolation and held endpoints. Live pitch curves combine with note slides (bend in semitones) and vibrato. For previewing cheaper renders, change the render rate without editing the project.
+Automate track volume, pan or pitch, or NAME.mix for an inserted effect and NAME.cutoff for EQ or a low-pass, high-pass or band-pass filter. Points are beat/value pairs with linear interpolation and held endpoints. Live pitch curves combine with note slides (bend in semitones) and vibrato. For previewing cheaper renders, change the render rate without editing the project.
 
 ## What the outputs mean
 
@@ -86,3 +86,11 @@ python -S benchmark.py --rate 11025
 ```
 
 The benchmark measures fresh and cached renders of the actual six-track demo. Optional package checks run in a normal Python environment and skip when the package is unavailable. This build is ready for independent creative testing.
+
+## First independent review update
+
+The master volume feeds the master effect chain. An active, full-mix limiter in the last slot caps the output samples even when master gain is above unity. Earlier sessions that use gain-sensitive master processing can therefore render differently. This is sample-peak limiting. Human listening and intersample true-peak measurements address different questions.
+
+Tracks and buses share a namespace, with master reserved for the output chain. Effect creation, editing and automation check the controls supported by the chosen processor. A gain effect accepts gain, mix and bypass. Track and bus renames carry routing references, and renaming an effect carries its automation lanes.
+
+Arrangement charts label and divide repeated placements when space permits. Piano rolls include keyboard guides, and spectrograms include a -65 to 0 dB color key. Use `legend=False` or CLI `--no-legend` to hide it. Run `python -S cli.py compare original.gstudio result.json --other revised.gstudio --summary-only --merge-gap .05` for grouped differences. See AGENTS.md for transactional remove and rename examples.
