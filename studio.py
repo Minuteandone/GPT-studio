@@ -17,6 +17,7 @@ from pathlib import Path
 import audio
 import dsp
 from instruments import PRESETS,preset,validate_patch
+from validation import EFFECT_PARAMETERS,check_parameters
 from music import pitch,seconds,beat_at,curve,chord,scale,arpeggio
 
 COMMANDS={}
@@ -94,9 +95,14 @@ class Project:
         if set(values)-{"tuning","master","seed","title","metadata","rate"}: raise ValueError("Unknown project setting")
         self.data.update(values)
 
+    def _new_mixer_name(self,name):
+        if not isinstance(name,str) or not name.strip() or name=="master" or name in self.data["tracks"] or name in self.data["buses"]:
+            raise ValueError("Choose an unused track or bus name other than master")
+
     @command
     def track(self,name,instrument="piano",kind="instrument",mono=False,voices=24):
-        if name in self.data["tracks"] or kind not in ("instrument","audio","drum") or not 1<=voices<=128:
+        self._new_mixer_name(name)
+        if kind not in ("instrument","audio","drum") or not 1<=voices<=128:
             raise ValueError("Use a unique track and valid track type / voice limit")
         self.data["tracks"][name]=dict(kind=kind,instrument=instrument,mono=mono,voices=voices,volume=.8,pan=0,
                 mute=False,solo=False,group="",bus="",sends={},fx=[],automation={},clips={})
@@ -110,7 +116,7 @@ class Project:
 
     @command
     def duplicate_track(self,source,name):
-        if name in self.data["tracks"]: raise ValueError("Name already used")
+        self._new_mixer_name(name)
         self.data["tracks"][name]=copy.deepcopy(self.data["tracks"][source]); self.data["order"].append(name)
 
     @command
@@ -119,7 +125,7 @@ class Project:
 
     @command
     def bus(self,name,gain=1):
-        if name in self.data["buses"] or name in self.data["tracks"] or name=="master": raise ValueError("Bus name in use")
+        self._new_mixer_name(name)
         self.data["buses"][name]={"gain":gain,"fx":[]}
 
     @command
@@ -136,10 +142,11 @@ class Project:
         self.data["patterns"][name]={"length":length,"notes":[]}
 
     @command
-    def note(self,pattern,p,at,duration=.5,velocity=.8,articulation="normal",bend=0,vibrato=0,instrument=None):
+    def note(self,pattern,p,at,duration=.5,velocity=.8,articulation="normal",bend=0,vibrato=None,instrument=None):
         gate={"normal":1,"staccato":.52,"tenuto":1.04,"accent":.95}[articulation]
         n=dict(id=self._id("n"),pitch=pitch(p,self.data["tuning"]),at=at,duration=duration*gate,
-               velocity=min(1,velocity*1.15) if articulation=="accent" else velocity,bend=bend,vibrato=vibrato)
+               velocity=min(1,velocity*1.15) if articulation=="accent" else velocity,bend=bend)
+        if vibrato is not None: n["vibrato"]=vibrato
         if instrument: self.patch(instrument); n["instrument"]=instrument
         self.data["patterns"][pattern]["notes"].append(n)
         return n["id"]
@@ -196,7 +203,10 @@ class Project:
         if set(changes)-{"pitch","duration","at","velocity","bend","vibrato","instrument"}: raise ValueError("Unknown note property")
         if "pitch" in changes: changes["pitch"]=pitch(changes["pitch"],self.data["tuning"])
         for n in self.data["patterns"][pattern]["notes"]:
-            if n["id"]==id: n.update(changes); return
+            if n["id"]==id:
+                n.update(changes)
+                if n.get("vibrato") is None: n.pop("vibrato",None)
+                return
         raise ValueError("Unknown note ID")
 
     @command
@@ -247,6 +257,7 @@ class Project:
     def effect(self,target,kind,id=None,**params):
         if kind not in dsp.FX: raise ValueError("Choose "+", ".join(sorted(dsp.FX)))
         chain=self.data["master_fx"] if target=="master" else (self.data["tracks"]|self.data["buses"])[target]["fx"]
+        check_parameters(kind,params)
         id=id or self._id("fx")
         if any(f["id"]==id for f in chain): raise ValueError("Effect ID already used")
         chain.append(dict(params,kind=kind,id=id)); return id
@@ -256,7 +267,7 @@ class Project:
         pts=sorted([list(p) for p in points])
         if not pts or len(set(a for a,b in pts))!=len(pts) or pts[0][0]<0: raise ValueError("Expected unique beat/value pairs")
         tr=self.data["tracks"][track]
-        valid={"volume","pan","pitch"}|{fx["id"]+"."+p for fx in tr["fx"] for p in ("mix","cutoff")}
+        valid={"volume","pan","pitch"}|{fx["id"]+"."+p for fx in tr["fx"] for p in ({"mix","cutoff"} & (EFFECT_PARAMETERS[fx["kind"]]|{"mix"}))}
         if parameter not in valid: raise ValueError("Available automation: "+", ".join(sorted(valid)))
         tr["automation"][parameter]=pts
 
@@ -512,6 +523,7 @@ class Project:
         for f in chain:
             if f["id"]==id:
                 if "id" in parameters or "kind" in parameters: raise ValueError("Cannot replace effect identity")
+                check_parameters(f["kind"],parameters)
                 f.update(parameters); return
         raise ValueError("Unknown effect ID")
 

@@ -8,6 +8,22 @@ from instruments import PRESETS,validate_patch
 def num(x,a,b,integer=False):
     if (not isinstance(x,int if integer else (float,int)) or isinstance(x,bool) or not math.isfinite(x) or not a<=x<=b):
         raise ValueError(f"Expected {'integer' if integer else 'number'} between {a} and {b}, got {x!r}")
+EFFECT_PARAMETERS = {
+    "gain":{"gain"}, "eq":{"cutoff","gain"}, "lowpass":{"cutoff"}, "highpass":{"cutoff"},
+    "bandpass":{"cutoff"}, "delay":{"seconds","feedback"}, "echo":{"seconds","feedback"},
+    "reverb":{"feedback"}, "chorus":{"feedback"}, "flanger":{"feedback"}, "phaser":{"rate"},
+    "tremolo":{"rate","depth"}, "distortion":{"drive"}, "saturation":{"drive"},
+    "bitcrush":{"bits"}, "compressor":{"threshold","ratio"}, "limiter":{"ceiling"},
+    "gate":{"threshold"}, "width":{"width"},
+}
+
+def check_parameters(kind,params):
+    valid = EFFECT_PARAMETERS[kind] | {"mix","bypass"}
+    if set(params)-valid:
+        raise ValueError(f"{kind} accepts: {', '.join(sorted(valid))}")
+    if "bypass" in params and not isinstance(params["bypass"],bool):
+        raise ValueError("bypass must be boolean")
+
 def chain(items):
     ids=set()
     limits=dict(mix=(0,1),cutoff=(1,96000),seconds=(.0001,5),feedback=(-.99,.99),threshold=(.000001,2),

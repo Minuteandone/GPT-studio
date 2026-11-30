@@ -102,8 +102,8 @@ def render(p,rate=None,tracks=None,start=0,end=None,tail=.5,dry=False,loop=False
     for bus,src in buses.items():
         route=d["buses"][bus]; mix_add(mix,effects(src,sr,route["fx"]),gain=route["gain"])
     if not dry:
-        mix=effects(mix,sr,d["master_fx"])
         if d["master"]!=1: mix=array("f",(v*d["master"] for v in mix))
+        mix=effects(mix,sr,d["master_fx"])
     out=mix[2*round(p.time(start)*sr):]
     p.last_render=dict(elapsed_seconds=time.perf_counter()-tic,rate=sr,frames=len(out)//2,track_cache_hits=cache_hits,
                        track_cache_bytes=sum(4*len(v) for v in p._cache.values()))
