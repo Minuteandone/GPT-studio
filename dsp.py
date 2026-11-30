@@ -38,7 +38,13 @@ def voice(p,n,length,sr,tuning,seed,assets):
             bend=n.get("bend",0)*u+p.get("sweep",0)*math.exp(-t*28)
             bend+=n.get("vibrato",p.get("vibrato",0))*math.sin(TAU*p.get("lfo_rate",5)*t)
             env=envelope(t,length,adsr)
-            pitchmod=2**(bend/12)*detune
+            if n.get("pitch_curve"): bend+=curve(n["pitch_curve"],t,0)
+            mods={"pitch":0.,"gain":1.,"cutoff":1.,"pan":pan}
+            for route in p.get("modulation",[]):
+                source=route["source"]
+                value=vel if source=="velocity" else env if source=="envelope" else math.sin(TAU*route.get("rate",5)*t)
+                mods[route["target"]]+=route["depth"]*value
+            pitchmod=2**((bend+mods["pitch"])/12)*detune
             if zones:
                 z=zones[0]; rate,buf=assets[z["asset"]]
                 if "loop" in z:
@@ -56,14 +62,15 @@ def voice(p,n,length,sr,tuning,seed,assets):
                     if o.get("am"): w*=1-o["am"]*.5*(1-math.sin(TAU*t*o.get("am_rate",5)))
                     val+=o.get("gain",1)*w
                 if "cutoff" in p:
-                    f=min(.85,2*math.sin(math.pi*min(sr*.14,p["cutoff"]*(1+p.get("velocity_filter",0)*vel))/sr))
+                    f=min(.85,2*math.sin(math.pi*min(sr*.14,max(10,p["cutoff"]*mods["cutoff"]*(1+p.get("velocity_filter",0)*vel)))/sr))
                     low+=f*band; high=val-low-(1.4-p.get("resonance",0))*band; band+=f*high
                     val={"lowpass":low,"highpass":high,"bandpass":band}[p.get("filter","lowpass")]
                 left=right=val
             phase+=freq*pitchmod/sr
-            gain=env*vel*.32/voices
+            gain=env*vel*.32/voices*max(0,mods["gain"])
+            pan_now=max(-1,min(1,mods["pan"]))
             if "envelope" in p: gain*=curve(p["envelope"],u,1)
-            out[2*i]+=gain*left*(1-max(0,pan)); out[2*i+1]+=gain*right*(1+min(0,pan))
+            out[2*i]+=gain*left*(1-max(0,pan_now)); out[2*i+1]+=gain*right*(1+min(0,pan_now))
     return out
 
 def effects(buf,sr,chain,beat=None,automation=None):

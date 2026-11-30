@@ -13,7 +13,9 @@ def add(dst,src,start=0,gain=1,limit=None):
     if limit is not None: count=min(count,2*limit)
     for i in range(max(0,count)): dst[2*start+i]+=src[i]*gain
 
-def render(p,rate=None,tracks=None,start=0,end=None,tail=.5,dry=False,loop=False):
+def render(p,rate=None,tracks=None,start=0,end=None,tail=.5,dry=False,loop=False,backend="python"):
+    if backend not in ("python","numpy"): raise ValueError("Backend must be python or numpy")
+    if backend=="numpy": import numpy as np
     tic=time.perf_counter(); d=p.data; sr=rate or d["rate"]
     if loop:
         if d["loop"] is None: raise ValueError("Define a loop region first")
@@ -28,6 +30,11 @@ def render(p,rate=None,tracks=None,start=0,end=None,tail=.5,dry=False,loop=False
     any_solo=tracks is None and any(t["solo"] for t in d["tracks"].values())
     mix=zeros(2*n); buses={}; assets=p.samples()
     cache_hits=0; voices_cached={}; voice_bytes=0
+    def mix_add(dst,src,gain=1):
+        if backend=="numpy":
+            np.frombuffer(dst,dtype=np.float32)[:len(src)]+=np.frombuffer(src,dtype=np.float32)*gain
+        else: add(dst,src,gain=gain)
+    if n*8*(len(d["buses"])+4)>240_000_000: raise ValueError("Bus render exceeds memory budget")
     for name in names:
         tr=d["tracks"][name]
         if tr["mute"] or (any_solo and not tr["solo"]): continue
@@ -55,12 +62,14 @@ def render(p,rate=None,tracks=None,start=0,end=None,tail=.5,dry=False,loop=False
                 note=dict(e)
                 pts=tr["automation"].get("pitch")
                 if pts:
-                    note["pitch"]+=curve(pts,e["at"],0)
-                    note["bend"]+=curve(pts,e["at"]+e["duration"],0)-curve(pts,e["at"],0)
+                    breaks=sorted({e["at"],e["at"]+e["duration"]} |
+                                  {b for b,v in pts if e["at"]<b<e["at"]+e["duration"]} |
+                                  {b for b,v in d["tempos"] if e["at"]<b<e["at"]+e["duration"]})
+                    note["pitch_curve"]=[[p.time(b)-p.time(e["at"]),curve(pts,b,0)] for b in breaks]
                 seed=int.from_bytes(hashlib.blake2s((name+e["id"]+str(d["seed"])).encode(),digest_size=4).digest(),"big")
                 patch=patches[e["instrument"]]
                 noisy=any(o["wave"]=="noise" for o in patch["oscillators"])
-                vk=(e["instrument"],note["pitch"],note["velocity"],round(length*sr),note.get("bend"),note.get("vibrato"),seed if noisy else 0)
+                vk=(e["instrument"],note["pitch"],note["velocity"],round(length*sr),note.get("bend"),note.get("vibrato"),seed if noisy else 0,repr(note.get("pitch_curve")))
                 sound=voices_cached.get(vk)
                 if sound is None:
                     sound=voice(patch,note,length,sr,d["tuning"],seed,assets)
@@ -84,14 +93,14 @@ def render(p,rate=None,tracks=None,start=0,end=None,tail=.5,dry=False,loop=False
             if len(buf)*4<=32_000_000: p._cache[key]=buf
         if not dry and tr["bus"]:
             if tr["bus"] not in buses: buses[tr["bus"]]=zeros(2*n)
-            add(buses[tr["bus"]],buf)
-        else: add(mix,buf)
+            mix_add(buses[tr["bus"]],buf)
+        else: mix_add(mix,buf)
         if not dry:
             for bus,vol in tr["sends"].items():
                 if bus not in buses: buses[bus]=zeros(2*n)
-                add(buses[bus],buf,gain=vol)
+                mix_add(buses[bus],buf,gain=vol)
     for bus,src in buses.items():
-        route=d["buses"][bus]; add(mix,effects(src,sr,route["fx"]),gain=route["gain"])
+        route=d["buses"][bus]; mix_add(mix,effects(src,sr,route["fx"]),gain=route["gain"])
     if not dry:
         mix=effects(mix,sr,d["master_fx"])
         if d["master"]!=1: mix=array("f",(v*d["master"] for v in mix))

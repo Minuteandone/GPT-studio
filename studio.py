@@ -486,3 +486,25 @@ class Project:
         return dict(tracks=len(self.data["tracks"]),patterns=len(self.data["patterns"]),notes=len(self.events()),
                     seconds=self.time(self.end()),sample_rate=self.data["rate"],project_json_bytes=len(json.dumps(self.data)),
                     undo_bytes=sum(map(len,self._undo)),last_render=self.last_render)
+
+    @command
+    def group_mix(self,group,**controls):
+        members=[k for k,v in self.data["tracks"].items() if v["group"]==group]
+        if not members: raise ValueError("Group has no tracks")
+        for name in members: self.mix(name,**controls)
+
+    @command
+    def edit_effect(self,target,id,**parameters):
+        chain=self.data["master_fx"] if target=="master" else (self.data["tracks"]|self.data["buses"])[target]["fx"]
+        for f in chain:
+            if f["id"]==id:
+                if "id" in parameters or "kind" in parameters: raise ValueError("Cannot replace effect identity")
+                f.update(parameters); return
+        raise ValueError("Unknown effect ID")
+
+    def export_audio(self,path,**options):
+        if Path(path).suffix.lower()==".wav": return self.wav(path,**options)
+        import soundfile
+        import numpy
+        frames=numpy.frombuffer(self.render(**options),dtype=numpy.float32).reshape(-1,2)
+        soundfile.write(str(path),frames,options.get("rate") or self.data["rate"])

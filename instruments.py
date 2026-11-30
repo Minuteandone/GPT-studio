@@ -42,3 +42,11 @@ def validate_patch(p):
         if o["wave"]=="table" and not o.get("table"): raise ValueError("Wavetable is empty")
         if o.get("ratio",1)<=0: raise ValueError("Oscillator ratio must be positive")
     if p.get("filter","lowpass") not in ("lowpass","bandpass","highpass"): raise ValueError("Invalid filter")
+    for route in p.get("modulation",[]):
+        if route["source"] not in ("lfo","velocity","envelope") or route["target"] not in ("pitch","gain","cutoff","pan") or not math.isfinite(route["depth"]):
+            raise ValueError("Invalid modulation source, target or depth")
+    for k,v in p.items():
+        if k not in {"oscillators","adsr","modulation","zones","envelope","sweep","cutoff","filter","resonance","velocity_filter","lfo_rate","vibrato","unison","spread","detune"}:
+            raise ValueError("Unknown patch property "+k)
+    for x,y in p.get("envelope",[]):
+        if not 0<=x<=1 or not 0<=y<=4: raise ValueError("Envelope points use normalized time and gain")
