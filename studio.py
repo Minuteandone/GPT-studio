@@ -81,6 +81,8 @@ class Project:
                 if c["at"]<0 or not 1<=c["repeat"]<=256 or not .05<=c["stretch"]<=20: raise ValueError("Invalid clip position, repeat or stretch")
                 if c["type"]=="pattern" and c["source"] not in d["patterns"]: raise ValueError("Unknown pattern")
                 if c["type"]=="audio" and c["source"] not in d["assets"]: raise ValueError("Unknown audio")
+        from validation import check
+        check(d)
         if len(json.dumps(d,allow_nan=False))>48_000_000: raise ValueError("Project exceeds 48 MB")
 
     def _id(self,prefix):
@@ -260,6 +262,14 @@ class Project:
 
     @command
     def import_audio(self,name,path):
+        if Path(path).suffix.lower()!=".wav":
+            from soundfile import read
+            values,rate=read(str(path),always_2d=True,dtype="float32")
+            if values.shape[1] not in (1,2): raise ValueError("Expected mono or stereo audio")
+            with tempfile.TemporaryDirectory() as directory:
+                target=Path(directory)/"converted.wav"
+                audio.wav(target,rate,array("f",values.repeat(2,axis=1).ravel() if values.shape[1]==1 else values.ravel()))
+                return self.import_audio(name,target)
         raw=Path(path).read_bytes()
         if len(raw)>16_000_000: raise ValueError("Audio asset exceeds 16 MB")
         sr,buf=audio.read_wav(path)
@@ -399,3 +409,80 @@ class Project:
         preview.instrument("Audition",**self.patch(name))
         preview.track("Preview","Audition"); preview.pattern("Note",duration)
         preview.note("Note",p,0,duration); preview.place("Preview","Note"); preview.wav(path)
+
+    @command
+    def copy_clip(self,track,id,name,at):
+        tr=self.data["tracks"][track]
+        if name in tr["clips"]: raise ValueError("Clip ID already used")
+        tr["clips"][name]=dict(copy.deepcopy(tr["clips"][id]),at=at)
+
+    @command
+    def split_audio(self,track,id,at,name):
+        """Split at an absolute beat; preserve offsets into the shared WAV asset."""
+        tr=self.data["tracks"][track]; c=tr["clips"][id]; e=c["edits"]
+        if c["type"]!="audio" or c["repeat"]!=1 or e.get("loop",1)!=1 or e.get("reverse") or e.get("remove_silence"):
+            raise ValueError("Split requires a forward, single-pass audio clip")
+        a=self.data["assets"][c["source"]]; pos=e.get("start",0)+(self.time(at)-self.time(c["at"]))/c["stretch"]
+        if not e.get("start",0)<pos<e.get("end",a["frames"]/a["rate"]): raise ValueError("Split falls outside the clip")
+        self.copy_clip(track,id,name,at)
+        tr["clips"][name]["edits"].update(start=pos,fade_in=0); e.update(end=pos,fade_out=0)
+
+    @command
+    def join_audio(self,track,left,right,name):
+        """Consolidate two clips to a new PCM asset, preserving edits and timeline gaps."""
+        tr=self.data["tracks"][track]; clips=tr["clips"]; a,b=clips[left],clips[right]
+        if name in clips or left==right or any(c["type"]!="audio" for c in (a,b)): raise ValueError("Expected two distinct audio clips and a new name")
+        rate=self.data["rate"]; assets=self.samples(); origin=min(a["at"],b["at"])
+        segments=[]
+        for c in (a,b):
+            sr,raw=assets[c["source"]]
+            data=audio.edit(raw,sr,rate,stretch=c["stretch"],**c["edits"])
+            for i in range(c["repeat"]):
+                segments.append((round((self.time(c["at"])-self.time(origin))*rate)+i*len(data)//2,data))
+        frames=max(k+len(s)//2 for k,s in segments)
+        if frames>min(rate*300,8_000_000): raise ValueError("Joined clip exceeds budget")
+        from render import add
+        out=audio.zeros(frames*2)
+        for k,s in segments: add(out,s,k)
+        asset=self._id("joined")
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/"join.wav"; audio.wav(path,rate,out); self.import_audio(asset,path)
+        del clips[left],clips[right]
+        return self.audio_clip(track,asset,origin,name=name)
+
+    @command
+    def crossfade(self,track,left,right,seconds=.05):
+        clips=self.data["tracks"][track]["clips"]; a,b=clips[left],clips[right]
+        if seconds<=0 or left==right or any(c["type"]!="audio" for c in (a,b)): raise ValueError("Expected two distinct audio clips")
+        src=self.data["assets"][a["source"]]; e=a["edits"]
+        length=(e.get("end",src["frames"]/src["rate"])-e.get("start",0))*a["stretch"]
+        if seconds>length: raise ValueError("Crossfade exceeds left clip")
+        a["edits"]["fade_out"]=seconds; b["edits"]["fade_in"]=seconds
+        b["at"]=self.beat(self.time(a["at"])+length-seconds)
+
+    @command
+    def progression(self,track,chords,beats=4,at=0,name=None,arpeggiate=False):
+        """Example chords: [["D3","minor"],["G3","7"]]."""
+        if track not in self.data["tracks"]: self.track(track)
+        name=name or self._id("progression"); self.pattern(name,len(chords)*beats)
+        for i,(root,kind) in enumerate(chords):
+            notes=chord(root,kind)
+            for j,n in enumerate(notes):
+                step=beats/len(notes)
+                self.note(name,n,i*beats+(j*step if arpeggiate else 0),step if arpeggiate else beats)
+        self.place(track,name,at); return name
+
+    def bar(self,number,offset=0):
+        if not isinstance(number,int) or number<1: raise ValueError("Bars are numbered from one")
+        remaining=number-1; meters=self.data["meters"]
+        for i,(a,num,den) in enumerate(meters):
+            size=num*4/den
+            if i+1==len(meters): return a+remaining*size+offset
+            bars=math.ceil((meters[i+1][0]-a)/size)
+            if remaining<bars: return a+remaining*size+offset
+            remaining-=bars
+
+    def stats(self):
+        return dict(tracks=len(self.data["tracks"]),patterns=len(self.data["patterns"]),notes=len(self.events()),
+                    seconds=self.time(self.end()),sample_rate=self.data["rate"],project_json_bytes=len(json.dumps(self.data)),
+                    undo_bytes=sum(map(len,self._undo)),last_render=self.last_render)
